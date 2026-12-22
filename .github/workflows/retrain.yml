@@ -1,0 +1,45 @@
+name: MLflow retraining
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  retrain:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12.7'
+          cache: pip
+          cache-dependency-path: MLProject/requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r MLProject/requirements.txt
+      - name: Run MLflow Project
+        run: |
+          export MLFLOW_TRACKING_URI="file://$GITHUB_WORKSPACE/mlruns"
+          mlflow run ./MLProject --env-manager local
+      - name: Validate and collect artifacts
+        run: |
+          python - <<'PY'
+          import pathlib, shutil, mlflow, pandas as pd
+          path, = pathlib.Path("mlruns").glob("*/*/artifacts/model/MLmodel")
+          model = mlflow.sklearn.load_model(str(path.parent))
+          data = pd.read_csv("MLProject/wine_preprocessing/test.csv")
+          y = data.pop("target")
+          score = model.score(data, y)
+          print("Test accuracy", score)
+          assert score > 0.60 and len(model.predict(data.head())) == 5
+          shutil.copytree(path.parents[1], "release")
+          pathlib.Path("release/run_id.txt").write_text(path.parents[2].name)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wine-model
+          path: release/
+          if-no-files-found: error
+          retention-days: 90
+
